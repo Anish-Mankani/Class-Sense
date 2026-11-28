@@ -14,19 +14,20 @@ from pathlib import Path
 
 import cv2
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import Body, FastAPI, HTTPException, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
 
 from cv_modules.attention import AttentionEstimator, class_attention
+from cv_modules.settings import SETTINGS, update_settings
 from run_live import SimpleTracker
 
 MODEL = "cv_modules/models/face_detection_yunet_2023mar.onnx"
 PAGE = Path("web/dashboard.html")
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                   allow_methods=["GET"], allow_headers=["*"])
+                   allow_methods=["GET", "POST"], allow_headers=["*"])
 ANALYSIS = Path("data/analysis")
 ANALYSIS.mkdir(parents=True, exist_ok=True)
 app.mount("/analysis-files", StaticFiles(directory=ANALYSIS), name="analysis-files")
@@ -94,7 +95,7 @@ def note_hand(sid, x, y, face_h, seen, src):
         track.pop(0)
     if now - track[0][0] >= 1.5:
         xs, ys = [p[1] for p in track], [p[2] for p in track]
-        if math.hypot(max(xs) - min(xs), max(ys) - min(ys)) >= MOVE_FRACTION * face_h:
+        if math.hypot(max(xs) - min(xs), max(ys) - min(ys)) >= SETTINGS["writing_sensitivity"] * face_h:
             seen[sid] = now
 
 
@@ -169,6 +170,7 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7, use_peop
         results = estimator.update(faces, (w, h), hand_ids={i for i, ts in hand_seen.items() if time.monotonic() - ts < 3.0})
         frame_no += 1
         if phone_detector is not None and frame_no % 3 == 0:   # every 3rd frame keeps video smooth
+            phone_detector.min_confidence = SETTINGS["phone_conf"]
             phones = phone_detector.detect(frame)
             hit = assign_phones(phones, results)
             for fid in set(phone_score) | hit:
@@ -190,7 +192,7 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7, use_peop
                     if kc[wrist] < 0.5:
                         continue
                     wx, wy = kp[wrist]
-                    if sid is not None and kc[0] > 0.5 and wy < kp[0][1]:   # wrist above nose
+                    if SETTINGS["hand_raise_enabled"] and sid is not None and kc[0] > 0.5 and wy < kp[0][1]:   # wrist above nose
                         raised_ids.add(sid)
             if hand_tracker is not None:
                 for pts in hand_tracker.detect_full(frame):
@@ -278,6 +280,16 @@ def get_analysis(name: str):
     if not f.exists():
         raise HTTPException(404, "Analysis not found")
     return json.loads(f.read_text())
+
+
+@app.get("/api/settings")
+def get_settings():
+    return dict(SETTINGS)
+
+
+@app.post("/api/settings")
+def post_settings(body: dict = Body(...)):
+    return update_settings(body)
 
 
 @app.websocket("/ws")

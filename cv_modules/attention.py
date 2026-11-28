@@ -4,6 +4,7 @@ import time
 from pathlib import Path
  
 from .head_pose import eye_distance, head_pose
+from .settings import SETTINGS, head_down_delay
  
 CALIBRATION_FILE = Path("data/pose_calibration.json")
 DEFAULTS = {"yaw_limit": 30.0, "pitch_down_limit": 25.0, "pitch_offset": 0.0,
@@ -113,12 +114,12 @@ class AttentionEstimator:
                     state = "head down"
                 elif down_for >= self.write_seconds and fid in hand_ids:
                     state = "writing"
-                elif down_for >= float(os.environ.get("CLASSSENSE_NOHAND", 3.0)) and fid not in hand_ids:
+                elif down_for >= head_down_delay() and fid not in hand_ids:
                     state = "head down"
                 else:
                     state = "attentive"
             else:
-                held = memory.get("cue_since") is not None and (t - memory["cue_since"]) >= getattr(self, "hold_seconds", 1.5)
+                held = memory.get("cue_since") is not None and (t - memory["cue_since"]) >= SETTINGS["looking_away_seconds"]
                 state = cue if cue != "front" and held else "attentive"
             results.append({"id": fid, "box": face["box"], "yaw": memory["yaw"], "pitch": memory["pitch"], "state": state})
  
@@ -131,7 +132,7 @@ class AttentionEstimator:
                 memory["lost_since"] = t
             if memory["missing"] > self.forget_frames:
                 del self.people[fid]
-            elif (t - memory["lost_since"] >= getattr(self, "lost_seconds", 2.0)
+            elif (t - memory["lost_since"] >= SETTINGS["looking_away_seconds"] + 0.5
                   and memory.get("box") is not None
                   and memory.get("seen", 0) >= self.lost_min_seen):
                 x, y, w, h = memory["box"]

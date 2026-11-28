@@ -3,6 +3,7 @@ import { BarChart3, FileText, Film, GraduationCap, Home, MonitorPlay, Settings }
 import Dashboard from "./pages/Dashboard.jsx";
 import LiveClass from "./pages/LiveClass.jsx";
 import Recorded from "./pages/Recorded.jsx";
+import SettingsPage from "./pages/Settings.jsx";
 import { useClassSense } from "./hooks/useClassSense";
 
 const NAV = [["Dashboard", Home], ["Live Class", MonitorPlay], ["Recorded Video", Film], ["Analytics", BarChart3], ["Reports", FileText], ["Settings", Settings]];
@@ -31,7 +32,7 @@ export default function App() {
         </div>
       </aside>
       <main className="min-w-0 flex-1 p-5 md:p-8">
-        {page === "Recorded Video" ? <Recorded /> : page === "Live Class" ? <LiveClass data={data} /> : page === "Dashboard"
+        {page === "Recorded Video" ? <Recorded /> : page === "Live Class" ? <LiveClass data={data} /> : page === "Settings" ? <SettingsPage /> : page === "Dashboard"
           ? <Dashboard data={data} />
           : <div className="rounded-3xl bg-white p-10 text-center text-slate-500 shadow-sm"><h1 className="mb-2 text-2xl font-bold text-ink">{page}</h1>This page is next. The Dashboard is the finished screen for now.</div>}
       </main>
