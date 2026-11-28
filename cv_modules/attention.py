@@ -1,4 +1,5 @@
 import json
+import os
 import time
 from pathlib import Path
  
@@ -46,7 +47,7 @@ class AttentionEstimator:
         self.lift_frames = lift_frames       # frames with the head up before the head-down timer restarts
         self.people = {}
  
-    def update(self, faces, frame_size=(1280, 720), now=None):
+    def update(self, faces, frame_size=(1280, 720), now=None, hand_ids=()):
         """faces = tracker output (id, box, landmarks). Returns one dict per face:
         id, box, yaw, pitch, state ('attentive', 'looking away', 'head down' or 'unknown')."""
         t = time.monotonic() if now is None else now
@@ -56,6 +57,7 @@ class AttentionEstimator:
             seen.add(fid)
             memory = self.people.setdefault(fid, {"yaw": None, "pitch": None, "cue": "front", "count": 0, "missing": 0})
             memory["missing"] = 0
+            memory["lost_since"] = None
             memory["box"] = face["box"]
             memory["seen"] = memory.get("seen", 0) + 1
             landmarks = face.get("landmarks")
@@ -91,7 +93,10 @@ class AttentionEstimator:
                 cue = "front"
             if cue == "front":
                 memory["count"] = 0
+                memory["cue_since"] = None
             else:
+                if cue != memory["cue"] or memory.get("cue_since") is None:
+                    memory["cue_since"] = t
                 memory["count"] = memory["count"] + 1 if cue == memory["cue"] else 1
             memory["cue"] = cue
             if cue == "head down":
@@ -106,12 +111,15 @@ class AttentionEstimator:
                 down_for = t - memory["down_since"]
                 if down_for >= self.down_seconds:
                     state = "head down"
-                elif down_for >= self.write_seconds:
+                elif down_for >= self.write_seconds and fid in hand_ids:
                     state = "writing"
+                elif down_for >= float(os.environ.get("CLASSSENSE_NOHAND", 3.0)) and fid not in hand_ids:
+                    state = "head down"
                 else:
                     state = "attentive"
             else:
-                state = cue if cue != "front" and memory["count"] >= self.hold_frames else "attentive"
+                held = memory.get("cue_since") is not None and (t - memory["cue_since"]) >= getattr(self, "hold_seconds", 1.5)
+                state = cue if cue != "front" and held else "attentive"
             results.append({"id": fid, "box": face["box"], "yaw": memory["yaw"], "pitch": memory["pitch"], "state": state})
  
         for fid in list(self.people):
@@ -119,9 +127,12 @@ class AttentionEstimator:
                 continue
             memory = self.people[fid]
             memory["missing"] += 1
+            if memory.get("lost_since") is None:
+                memory["lost_since"] = t
             if memory["missing"] > self.forget_frames:
                 del self.people[fid]
-            elif (memory["missing"] >= self.lost_hold_frames and memory.get("box") is not None
+            elif (t - memory["lost_since"] >= getattr(self, "lost_seconds", 2.0)
+                  and memory.get("box") is not None
                   and memory.get("seen", 0) >= self.lost_min_seen):
                 x, y, w, h = memory["box"]
                 reach = max(w, h)
@@ -133,7 +144,7 @@ class AttentionEstimator:
                     # bent lower over the desk, so the head-down timer keeps running; otherwise they turned away.
                     if memory.get("down_since") is not None:
                         down_for = t - memory["down_since"]
-                        lost_state = "head down" if down_for >= self.down_seconds else "writing"
+                        lost_state = "head down" if down_for >= self.down_seconds else ("writing" if fid in hand_ids else "attentive")
                     else:
                         lost_state = "looking away"
                     results.append({"id": fid, "box": memory["box"], "yaw": None, "pitch": None, "state": lost_state})

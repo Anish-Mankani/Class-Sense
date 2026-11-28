@@ -33,22 +33,46 @@ def phone_class_ids(names):
 class PhoneDetector:
     def __init__(self, model_name="yolov8n.pt", min_confidence=0.4, image_size=640):
         self.model = YOLO(find_model(model_name))
-        # find the phone class number in this model (67 in the standard model, 0 in ours)
+
         self.classes = phone_class_ids(self.model.names)
+
+        print("Available classes:", self.model.names)
+        print("Phone class IDs:", self.classes)
+
         if not self.classes:
             raise ValueError(f"No phone class found in {model_name}. Its classes are: {dict(self.model.names)}")
+
         self.min_confidence = min_confidence
         self.image_size = image_size
 
     def detect(self, frame):
         """Return a list of phones: {"box": (x, y, w, h), "score": 0.0-1.0}."""
         results = self.model.predict(
-            frame, classes=self.classes, conf=self.min_confidence,
+            frame, conf=self.min_confidence,
             imgsz=self.image_size, verbose=False,
         )
         height, width = frame.shape[:2]
-        phones = [to_phone(box) for box in results[0].boxes]
+        boxes = list(results[0].boxes)
+        others = [b for b in boxes if int(b.cls[0]) not in self.classes]   # wallet, calculator...
+        phones = []
+        for b in boxes:
+            if int(b.cls[0]) not in self.classes:
+                continue
+            # drop a phone if a look-alike box sits on it with equal or higher confidence
+            if any(box_iou(b, o) > 0.5 and float(o.conf[0]) >= float(b.conf[0]) for o in others):
+                continue
+            phones.append(to_phone(b))
         return [phone for phone in phones if plausible_phone(phone, width, height)]
+
+
+def box_iou(a, b):
+    ax1, ay1, ax2, ay2 = a.xyxy[0].tolist()
+    bx1, by1, bx2, by2 = b.xyxy[0].tolist()
+    iw = max(0.0, min(ax2, bx2) - max(ax1, bx1))
+    ih = max(0.0, min(ay2, by2) - max(ay1, by1))
+    inter = iw * ih
+    union = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
+    return inter / union if union > 0 else 0.0
 
 
 def to_phone(box):

@@ -5,6 +5,7 @@ Phone alerts and roster matching are placeholders until those modules are connec
 import argparse
 import asyncio
 import json
+import math
 import os
 import random
 import threading
@@ -37,7 +38,7 @@ COLORS = {"attentive": (0, 200, 0), "looking away": (0, 140, 255),
           "writing": (230, 130, 40)}  # BGR
 
 
-def annotate(frame, results, phones=()):
+def annotate(frame, results, phones=(), hands=()):
     """Draw the coloured boxes and return a JPEG (smaller copy for streaming)."""
     img = frame.copy()
     for r in results:
@@ -47,6 +48,12 @@ def annotate(frame, results, phones=()):
         x, y, bw, bh = ph["box"]
         cv2.rectangle(img, (x, y), (x + bw, y + bh), (0, 0, 255), 2)
         cv2.putText(img, "Phone", (x, max(20, y - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
+    for pts in hands:
+        for a, b in [(0,1),(1,2),(2,3),(3,4),(0,5),(5,6),(6,7),(7,8),(5,9),(9,10),(10,11),(11,12),
+                     (9,13),(13,14),(14,15),(15,16),(13,17),(17,18),(18,19),(19,20),(0,17)]:
+            cv2.line(img, (int(pts[a][0]), int(pts[a][1])), (int(pts[b][0]), int(pts[b][1])), (255, 0, 255), 2)
+        for (hx, hy) in pts:
+            cv2.circle(img, (int(hx), int(hy)), 4, (0, 255, 255), -1)
     scale = 960 / img.shape[1]
     img = cv2.resize(img, (960, int(img.shape[0] * scale)))
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 75])
@@ -69,17 +76,50 @@ def assign_phones(phones, results, max_faces_away=5.0):
     return hit
 
 
-def to_message(results, phone_ids=()):
+HAND_TRACK = {}
+MOVE_FRACTION = float(os.environ.get("CLASSSENSE_MOVE", 0.12))   # hand must move this fraction of face height
+
+
+def note_hand(sid, x, y, face_h, seen, src):
+    """Count a hand as 'writing' only if it moved over the last ~3 seconds (a resting hand does not)."""
+    now = time.monotonic()
+    tracks = HAND_TRACK.setdefault((sid, src), [])
+    tracks[:] = [t for t in tracks if now - t[-1][0] < 3.0]
+    track = next((t for t in tracks if math.hypot(x - t[-1][1], y - t[-1][2]) < 0.5 * face_h), None)
+    if track is None:
+        track = []
+        tracks.append(track)
+    track.append((now, x, y))
+    while track and now - track[0][0] > 3.0:
+        track.pop(0)
+    if now - track[0][0] >= 1.5:
+        xs, ys = [p[1] for p in track], [p[2] for p in track]
+        if math.hypot(max(xs) - min(xs), max(ys) - min(ys)) >= MOVE_FRACTION * face_h:
+            seen[sid] = now
+
+
+def student_for(box, results):
+    """Which student does this YOLO person box belong to (face centre inside the box)?"""
+    x1, y1, x2, y2 = box
+    for r in results:
+        fx, fy = r["box"][0] + r["box"][2] / 2, r["box"][1] + r["box"][3] / 2
+        if x1 <= fx <= x2 and y1 <= fy <= y2:
+            return r
+    return None
+
+
+def to_message(results, phone_ids=(), raised_ids=()):
     faces = [{"id": r["id"], "name": f"Student {r['id']}", "state": r["state"],
               "yaw": None if r["yaw"] is None else float(r["yaw"]),
               "pitch": None if r["pitch"] is None else float(r["pitch"]),
               "phone": r["id"] in phone_ids,
+              "hand_raised": r["id"] in raised_ids,
               "roster": "verified"}    # TODO: connect roster verification
              for r in results]
     return {"faces": faces, "class_attention": class_attention(results)}
 
 
-def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7):
+def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7, use_people=True, use_hands=True):
     cap = cv2.VideoCapture(camera_index)
     ok, frame = cap.read()
     if not ok:
@@ -101,6 +141,20 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7):
             phone_detector = PhoneDetector(phone_model, min_confidence=phone_conf)
         except Exception as e:
             print("Phone detection disabled:", e)
+    people_detector, hand_tracker, raised_ids, hands, writing_ids = None, None, set(), [], set()
+    hand_seen = {}
+    if use_people:
+        try:
+            from cv_modules.yolo26_people import PersonPose
+            people_detector = PersonPose(os.environ.get("CLASSSENSE_YOLO", "yolo26m-pose.pt"))
+        except Exception as e:
+            print("YOLO26 disabled:", e)
+    if use_hands and people_detector is not None:
+        try:
+            from cv_modules.hand_tracking import HandTracker
+            hand_tracker = HandTracker()
+        except Exception as e:
+            print("Hand tracking disabled:", e)
     print("Camera running.")
     while True:
         ok, frame = cap.read()
@@ -112,7 +166,7 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7):
         if mp_pitch is not None:
             for f in faces:
                 f["mp_pitch"] = mp_pitch.pitch(frame, f["box"])
-        results = estimator.update(faces, (w, h))
+        results = estimator.update(faces, (w, h), hand_ids={i for i, ts in hand_seen.items() if time.monotonic() - ts < 3.0})
         frame_no += 1
         if phone_detector is not None and frame_no % 3 == 0:   # every 3rd frame keeps video smooth
             phones = phone_detector.detect(frame)
@@ -120,9 +174,47 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7):
             for fid in set(phone_score) | hit:
                 score = phone_score.get(fid, 0)
                 phone_score[fid] = min(score + 1, 6) if fid in hit else max(score - 1, 0)
+        if people_detector is not None and frame_no % 3 == 1:
+            raised_ids, hands, writing_ids = set(), [], set()
+            people = people_detector.detect(frame)
+            for p in people:
+                x1, y1, x2, y2 = p["box"]
+                sid = None
+                for r in results:
+                    fx, fy = r["box"][0] + r["box"][2] / 2, r["box"][1] + r["box"][3] / 2
+                    if x1 <= fx <= x2 and y1 <= fy <= y2:
+                        sid = r["id"]
+                        break
+                kp, kc = p["kpts"], p["kconf"]
+                for wrist in (9, 10):               # left / right wrist
+                    if kc[wrist] < 0.5:
+                        continue
+                    wx, wy = kp[wrist]
+                    if sid is not None and kc[0] > 0.5 and wy < kp[0][1]:   # wrist above nose
+                        raised_ids.add(sid)
+            if hand_tracker is not None:
+                for pts in hand_tracker.detect_full(frame):
+                    hands.append(pts)
+                    hx, hy = pts[0]                      # wrist point
+                    best, best_d = None, None
+                    for r in results:
+                        bx, by, bw, bh = r["box"]
+                        d = ((hx - (bx + bw / 2)) ** 2 + (hy - (by + bh / 2)) ** 2) ** 0.5
+                        if d <= 4 * max(bw, bh) and (best_d is None or d < best_d):
+                            best, best_d = r, d
+                    if best is not None and hy > best["box"][1] + best["box"][3]:   # wrist below the chin
+                        note_hand(best["id"], hx, hy, best["box"][3], hand_seen, "mp")
+            for p in people:                      # backup: YOLO wrists work even when fingers are hidden
+                st = student_for(p["box"], results)
+                if st is None:
+                    continue
+                kp, kc = p["kpts"], p["kconf"]
+                for wrist in (9, 10):
+                    if kc[wrist] >= 0.3 and kp[wrist][1] > st["box"][1] + st["box"][3]:
+                        note_hand(st["id"], kp[wrist][0], kp[wrist][1], st["box"][3], hand_seen, "y" + str(wrist))
         phone_ids = {fid for fid, sc in phone_score.items() if sc >= 2}
-        STATE["msg"] = to_message(results, phone_ids)
-        STATE["jpg"] = annotate(frame, results, phones)
+        STATE["msg"] = to_message(results, phone_ids, raised_ids)
+        STATE["jpg"] = annotate(frame, results, phones, hands)
 
 
 def demo_loop():
@@ -208,8 +300,10 @@ if __name__ == "__main__":
     ap.add_argument("--phone-model", default="phone_best2.pt", help="phone model file")
     ap.add_argument("--phone-conf", type=float, default=0.70, help="phone confidence, 0-1")
     ap.add_argument("--no-phones", action="store_true")
+    ap.add_argument("--no-yolo26", action="store_true")
+    ap.add_argument("--no-hands", action="store_true")
     a = ap.parse_args()
-    target = demo_loop if a.demo else (lambda: camera_loop(a.camera, not a.no_mediapipe, None if a.no_phones else a.phone_model, a.phone_conf))
+    target = demo_loop if a.demo else (lambda: camera_loop(a.camera, not a.no_mediapipe, None if a.no_phones else a.phone_model, a.phone_conf, not a.no_yolo26, not a.no_hands))
     threading.Thread(target=target, daemon=True).start()
     print(f"Open http://localhost:{a.port}")
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
