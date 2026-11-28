@@ -297,7 +297,7 @@ if __name__ == "__main__":
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--no-mediapipe", action="store_true")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--phone-model", default="phone_best2.pt", help="phone model file")
+    ap.add_argument("--phone-model", default="models/object_detection/yolo26n_3class_wallet_v2.pt", help="phone model file")
     ap.add_argument("--phone-conf", type=float, default=0.70, help="phone confidence, 0-1")
     ap.add_argument("--no-phones", action="store_true")
     ap.add_argument("--no-yolo26", action="store_true")
