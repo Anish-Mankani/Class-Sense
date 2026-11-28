@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Maximize2, ShieldAlert, Smartphone } from "lucide-react";
+import { Hand, Maximize2, ShieldAlert, Smartphone } from "lucide-react";
 import { Video } from "./Dashboard.jsx";
 
 const STYLE = {
@@ -9,7 +9,7 @@ const STYLE = {
   "head down": { label: "Head down", dot: "bg-red-500", tile: "border-red-200 bg-red-50", text: "text-red-700" },
   unknown: { label: "Too far to read", dot: "bg-slate-400", tile: "border-slate-200 bg-slate-50", text: "text-slate-600" },
 };
-const FILTERS = [["all", "All"], ["attention", "Needs attention"], ["phones", "Phones"]];
+const FILTERS = [["all", "All"], ["attention", "Needs attention"], ["phones", "Phones"], ["hands", "Hands up"]];
 const initials = (name) => name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 const deg = (v) => (v == null ? "Not measured" : `${Math.round(v)}°`);
 
@@ -20,7 +20,7 @@ export default function LiveClass({ data }) {
   const root = useRef(null);
   const counts = faces.reduce((c, f) => ({ ...c, [f.state]: (c[f.state] || 0) + 1 }), {});
   const shown = faces.filter((f) =>
-    filter === "all" ? true : filter === "phones" ? f.phone : f.state === "looking away" || f.state === "head down");
+    filter === "all" ? true : filter === "phones" ? f.phone : filter === "hands" ? f.hand_raised : f.state === "looking away" || f.state === "head down");
   const sel = faces.find((f) => f.id === selId);
 
   return (
@@ -74,6 +74,7 @@ export default function LiveClass({ data }) {
                     <span className="block truncate font-semibold">{f.name}</span>
                     <span className={`text-sm font-medium ${st.text}`}>{st.label}</span>
                   </span>
+                  {f.hand_raised && <Hand size={18} className="text-blue-600" aria-label="Hand raised" />}
                   {f.phone && <Smartphone size={18} className="text-orange-500" aria-label="Possible phone" />}
                   {f.roster === "unmatched" && <ShieldAlert size={18} className="text-red-500" aria-label="Not on roster" />}
                 </button>
@@ -90,6 +91,7 @@ export default function LiveClass({ data }) {
                 <dt className="text-slate-500">Head turn</dt><dd className="font-semibold">{deg(sel.yaw)}</dd>
                 <dt className="text-slate-500">Head tilt</dt><dd className="font-semibold">{deg(sel.pitch)}</dd>
                 <dt className="text-slate-500">Phone</dt><dd className="font-semibold">{sel.phone ? "Possible phone seen" : "None seen"}</dd>
+                <dt className="text-slate-500">Hand</dt><dd className="font-semibold">{sel.hand_raised ? "Raised" : "Not raised"}</dd>
                 <dt className="text-slate-500">Roster</dt><dd className="font-semibold">{sel.roster === "verified" ? "Matched to this class" : "Not matched. Confirm in person."}</dd>
               </dl>
             ) : <p className="text-sm text-slate-500">Select a student to see details. Cues are advisory only.</p>}

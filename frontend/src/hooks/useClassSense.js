@@ -14,6 +14,7 @@ export function summarize(faces) {
     engaged: pct((f) => f.state === "attentive" || f.state === "writing"),
     distracted: pct((f) => f.state === "looking away" || f.state === "head down"),
     phones: faces.filter((f) => f.phone).length,
+    handsRaised: faces.filter((f) => f.hand_raised).length,
     verified: faces.filter((f) => f.roster === "verified").length,
   };
 }
@@ -58,6 +59,11 @@ export function useClassSense() {
       if (f.phone && !(o && o.phone)) added.push({ kind: "phone", title: "Mobile Phone Detected", sub: f.name, time: now() });
       else if (o && o.state !== f.state && (f.state === "head down" || f.state === "looking away"))
         added.push({ kind: "info", title: `${f.name} is ${f.state}`, sub: "Advisory cue", time: now() });
+    });
+    next.forEach((f) => {
+      const o = prev.find((p) => p.id === f.id);
+      if (f.hand_raised && !(o && o.hand_raised))
+        added.push({ kind: "info", title: `${f.name} raised a hand`, sub: "Question or help", time: now() });
     });
     facesRef.current = next;
     setFaces(next);
