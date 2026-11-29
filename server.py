@@ -99,6 +99,17 @@ def note_hand(sid, x, y, face_h, seen, src):
             seen[sid] = now
 
 
+FACE_HITS = {}
+MIN_HITS = int(os.environ.get("CLASSSENSE_MIN_HITS", 5))
+
+
+def confirmed(faces):
+    """Only report a face once its id has been seen in several frames (hides one-frame ghosts)."""
+    for f in faces:
+        FACE_HITS[f["id"]] = FACE_HITS.get(f["id"], 0) + 1
+    return [f for f in faces if FACE_HITS[f["id"]] >= MIN_HITS]
+
+
 def student_for(box, results):
     """Which student does this YOLO person box belong to (face centre inside the box)?"""
     x1, y1, x2, y2 = box
@@ -118,6 +129,17 @@ def to_message(results, phone_ids=(), raised_ids=()):
               "roster": "verified"}    # TODO: connect roster verification
              for r in results]
     return {"faces": faces, "class_attention": class_attention(results)}
+
+
+FACE_SCORE = float(os.environ.get("CLASSSENSE_FACE_SCORE", 0.8))
+
+
+def clean_faces(dets):
+    """Drop weak or oddly shaped YuNet detections (arms, shirts, posters)."""
+    if dets is None or len(dets) == 0:
+        return []
+    keep = [i for i, d in enumerate(dets) if d[14] >= FACE_SCORE and 0.8 <= d[3] / max(d[2], 1) <= 2.0]
+    return dets[keep] if keep else []
 
 
 def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7, use_people=True, use_hands=True):
@@ -163,7 +185,7 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7, use_peop
             time.sleep(0.05)
             continue
         _, dets = detector.detect(frame)
-        faces = tracker.update(dets if dets is not None else [])
+        faces = confirmed(tracker.update(clean_faces(dets)))
         if mp_pitch is not None:
             for f in faces:
                 f["mp_pitch"] = mp_pitch.pitch(frame, f["box"])
