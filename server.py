@@ -185,7 +185,7 @@ def camera_loop(camera_index, use_mp, phone_model=None, phone_conf=0.7, use_peop
             time.sleep(0.05)
             continue
         _, dets = detector.detect(frame)
-        faces = confirmed(tracker.update(clean_faces(dets)))
+        faces = tracker.update(dets if dets is not None else [])
         if mp_pitch is not None:
             for f in faces:
                 f["mp_pitch"] = mp_pitch.pitch(frame, f["box"])
