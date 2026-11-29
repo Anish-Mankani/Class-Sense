@@ -132,7 +132,7 @@ class AttentionEstimator:
                 memory["lost_since"] = t
             if memory["missing"] > self.forget_frames:
                 del self.people[fid]
-            elif (t - memory["lost_since"] >= SETTINGS["looking_away_seconds"] + 0.5
+            elif (memory["missing"] >= self.lost_hold_frames
                   and memory.get("box") is not None
                   and memory.get("seen", 0) >= self.lost_min_seen):
                 x, y, w, h = memory["box"]
