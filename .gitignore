@@ -45,3 +45,13 @@ data/
 # Python cache
 __pycache__/
 *.py[cod]
+
+# generated / large
+venv/
+frontend/node_modules/
+__pycache__/
+*.pyc
+*.bak*
+.DS_Store
+dataset_wallet/
+run_log.txt
